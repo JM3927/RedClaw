@@ -63,11 +63,52 @@ targets self-hosted AI stacks, and closes the loop with **human-reviewed fixes**
 ## Quick start
 > _Placeholder. Fill in once the CLI exists._
 
-```bash
-pip install redclaw          # or: docker run ghcr.io/jm3927/redclaw
-redclaw init                 # detect the local stack, write redclaw.yaml
-redclaw scan                 # run all applicable checks
-redclaw fix --review         # walk through proposed fixes
+RedClaw is Linux-first. It's developed on **CachyOS (Arch)** inside a **distrobox**, with
+**rootless podman** for containers and **fish** as the shell. Docker works through the same API.
+
+### 1. Host setup (CachyOS)
+```fish
+sudo pacman -S --needed podman podman-compose distrobox
+systemctl --user enable --now podman.socket   # lets RedClaw/Syft/Grype see your containers
+```
+
+### 2. Dev container
+```fish
+distrobox create --name redclaw --image quay.io/toolbx/arch-toolbox:latest
+distrobox enter redclaw
+sudo pacman -S --needed git uv
+git clone https://github.com/JM3927/RedClaw.git; and cd RedClaw
+uv sync                      # uv pins the project's Python, independent of Arch's rolling python
+```
+
+distrobox shares the host network, so `localhost` inside the box reaches services on the host,
+including rootless podman containers that publish ports on `127.0.0.1`. The host's podman
+socket is visible inside the box as well:
+
+```fish
+set -gx CONTAINER_HOST unix://$XDG_RUNTIME_DIR/podman/podman.sock   # podman remote clients
+set -gx DOCKER_HOST $CONTAINER_HOST                                 # Docker-API tools (Syft, Grype)
+```
+Add these lines to `~/.config/fish/config.fish` to make them permanent.
+
+### 3. Test lab (optional, recommended)
+```fish
+podman compose -f lab/compose.yaml up -d     # intentionally outdated AI services, bound to 127.0.0.1
+```
+
+### 4. Run
+```fish
+uv run redclaw init          # detect the local stack, write redclaw.yaml
+uv run redclaw scan          # run all applicable checks
+uv run redclaw fix --review  # walk through proposed fixes
+uv run redclaw --install-completion          # detects fish and installs tab completion
+```
+
+Or, without a dev setup:
+```fish
+podman run --rm --network host \
+  -v $XDG_RUNTIME_DIR/podman/podman.sock:/run/podman/podman.sock:ro \
+  ghcr.io/jm3927/redclaw scan
 ```
 
 ## Configuration
@@ -84,10 +125,14 @@ schedule: "0 3 * * *"
 notify:
   - type: discord
     webhook: ${DISCORD_WEBHOOK}
+containers:
+  runtime: podman      # podman | docker
+  socket: ${XDG_RUNTIME_DIR}/podman/podman.sock
 fix:
   mode: suggest        # suggest | pr | apply-after-approval
   engine: local-llm    # templates | local-llm
 ```
+`${VAR}` values are read from the environment. In fish, set them with `set -gx NVD_API_KEY <key>`.
 
 ## Fix review workflow
 ```
@@ -130,7 +175,9 @@ Each engine sits behind an adapter: `detect() → run(target, config) → normal
 ### Phase 2: Discovery & fingerprinting
 - [ ] Port/service discovery on localhost and allow-listed hosts
 - [ ] Detect Ollama, vLLM, llama.cpp server, Open WebUI, ComfyUI, Gradio, Ray, MLflow, Langflow, MCP servers
-- [ ] Read versions from APIs, Docker images, and pip/npm lockfiles (SBOM via Syft)
+- [ ] Enumerate containers via the podman (or Docker) socket, including from inside distrobox
+- [ ] Read versions from APIs, container images, and pip/npm lockfiles (SBOM via Syft)
+- [ ] Inspect distrobox/toolbox containers and host-exported apps
 - [ ] Map CVEs ↔ detected components
 
 ### Phase 3: Probes
@@ -156,14 +203,16 @@ Each engine sits behind an adapter: `detect() → run(target, config) → normal
 - [ ] Rollback support
 
 ### Phase 6: Automation & UX
-- [ ] Scheduler (cron, systemd, GitHub Action)
-- [ ] Diff-aware CI mode (scan PRs that touch Dockerfiles, compose, requirements)
+- [ ] Scheduler: systemd user timer (primary), cron, GitHub Action
+- [ ] Podman Quadlet unit for running RedClaw as a managed container
+- [ ] Diff-aware CI mode (scan PRs that touch Containerfiles/Dockerfiles, compose, requirements)
+- [ ] Shell completions (fish, bash, zsh)
 - [ ] Web dashboard (findings history, trends)
-- [ ] Docker image and PyPI release
+- [ ] OCI image on ghcr.io (podman/Docker), PyPI release, AUR package
 
 ### Phase 7: Hardening RedClaw itself
 - [ ] Scope guard, sandboxed probe execution, audit log
-- [ ] Vulnerable lab (`lab/docker-compose.yml` with old Ollama, Open WebUI, etc.) for demos and regression tests
+- [ ] Vulnerable lab (`lab/compose.yaml`, rootless podman, bound to `127.0.0.1`) with old Ollama, Open WebUI, etc. for demos and regression tests
 - [ ] Multi-turn attack orchestration (PyRIT)
 
 ## Architecture
@@ -185,7 +234,9 @@ Each engine sits behind an adapter: `detect() → run(target, config) → normal
 ## Design decisions
 | Question | Current leaning |
 |---|---|
-| Language | Python (garak, PyRIT and ModelScan are Python) |
+| Platform | Linux first: CachyOS + distrobox + rootless podman + fish; Docker via the same socket API |
+| Language | Python managed by uv (garak, PyRIT and ModelScan are Python) |
+| Containers | Fully qualified image names (`docker.io/...`) so podman never prompts for short-name resolution |
 | Fix engine | Rule templates first, then a local LLM via Ollama so data stays offline |
 | Fix delivery | GitHub PRs, so PR review comments become "author suggests changes" |
 | Engines | Wrap existing tools as subprocesses; don't rebuild CVE matching |
