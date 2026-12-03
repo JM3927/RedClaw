@@ -61,7 +61,8 @@ targets self-hosted AI stacks, and closes the loop with **human-reviewed fixes**
 - Reports: terminal, Markdown, HTML, JSON, SARIF (shows up in GitHub's Security tab)
 
 ## Quick start
-> _Placeholder. Fill in once the CLI exists._
+> **Status: early.** `redclaw scan` works today for Ollama: it detects the server, flags
+> unauthenticated access, and lists known CVEs for the running version from OSV.dev.
 
 RedClaw is Linux-first. It's developed on **CachyOS (Arch)** inside a **distrobox**, with
 **rootless podman** for containers and **fish** as the shell. Docker works through the same API.
@@ -98,18 +99,19 @@ podman compose -f lab/compose.yaml up -d     # intentionally outdated AI service
 
 ### 4. Run
 ```fish
-uv run redclaw init          # detect the local stack, write redclaw.yaml
-uv run redclaw scan          # run all applicable checks
-uv run redclaw fix --review  # walk through proposed fixes
-uv run redclaw --install-completion          # detects fish and installs tab completion
+uv run redclaw scan                       # scan 127.0.0.1 (Ollama on :11434)
+uv run redclaw scan --json > report.json  # machine-readable report
+uv run redclaw scan --offline             # local checks only, no CVE lookup
+uv run redclaw scan --fail-on high        # exit 1 if anything is high or worse (for CI)
+uv run redclaw scan --host gpu-box.lan --allow gpu-box.lan   # another machine you own
+uv run redclaw --install-completion       # tab completion for fish
+uv run pytest                             # run the test suite
 ```
 
-Or, without a dev setup:
-```fish
-podman run --rm --network host \
-  -v $XDG_RUNTIME_DIR/podman/podman.sock:/run/podman/podman.sock:ro \
-  ghcr.io/jm3927/redclaw scan
-```
+Exit codes: `0` done, `1` findings at or above `--fail-on`, `2` target refused by the scope guard.
+
+Planned: `redclaw init` (writes `redclaw.yaml`), `redclaw fix --review`, and a ready-made
+`podman run ghcr.io/jm3927/redclaw` image.
 
 ## Configuration
 ```yaml
@@ -161,12 +163,12 @@ Each engine sits behind an adapter: `detect() → run(target, config) → normal
 
 ### Phase 0: Foundations
 - [x] Repo and license (GPL-3.0)
-- [ ] README and project vision
-- [ ] Language/stack decision, repo layout, CI, linting, tests
+- [x] README and project vision
+- [x] Language/stack decision, repo layout, CI, linting, tests (Python + uv, ruff, pytest)
 - [ ] CONTRIBUTING.md, SECURITY.md, code of conduct
 
 ### Phase 1: CVE ingestion
-- [ ] OSV.dev client
+- [x] OSV.dev client (exact version lookup, GHSA/GO alias merging)
 - [ ] NVD API 2.0 client (rate limiting, API key support)
 - [ ] GitHub Security Advisories, CISA KEV, EPSS
 - [ ] Filter to the AI/ML ecosystem (package list + CPE + keywords)
@@ -174,14 +176,17 @@ Each engine sits behind an adapter: `detect() → run(target, config) → normal
 
 ### Phase 2: Discovery & fingerprinting
 - [ ] Port/service discovery on localhost and allow-listed hosts
-- [ ] Detect Ollama, vLLM, llama.cpp server, Open WebUI, ComfyUI, Gradio, Ray, MLflow, Langflow, MCP servers
+- [x] Detect Ollama (version via its API)
+- [ ] Detect vLLM, llama.cpp server, Open WebUI, ComfyUI, Gradio, Ray, MLflow, Langflow, MCP servers
 - [ ] Enumerate containers via the podman (or Docker) socket, including from inside distrobox
 - [ ] Read versions from APIs, container images, and pip/npm lockfiles (SBOM via Syft)
 - [ ] Inspect distrobox/toolbox containers and host-exported apps
-- [ ] Map CVEs ↔ detected components
+- [x] Map CVEs ↔ detected components (Ollama)
+- [ ] Map CVEs ↔ every other detected component
 
 ### Phase 3: Probes
-- [ ] Infrastructure: exposed ports, missing auth, CORS, TLS, default credentials
+- [x] Missing authentication on Ollama
+- [ ] Infrastructure: exposed ports, missing auth on other services, CORS, TLS, default credentials
 - [ ] Supply chain: unsafe model formats (pickle), unpinned dependencies, model hash/signature checks
 - [ ] LLM layer (garak): prompt injection, jailbreak, system-prompt leak, PII leak
 - [ ] Agents & RAG: tool abuse, indirect prompt injection via documents
@@ -190,7 +195,8 @@ Each engine sits behind an adapter: `detect() → run(target, config) → normal
 
 ### Phase 4: Reporting & notification
 - [ ] Severity scoring (CVSS + EPSS + KEV + exploitability in *your* config)
-- [ ] Markdown / HTML / JSON / SARIF reports
+- [x] Terminal table and JSON reports, `--fail-on` exit codes
+- [ ] Markdown / HTML / SARIF reports
 - [ ] "Explain" mode: plain-language write-up per finding
 - [ ] Webhooks, email, GitHub Issues
 
@@ -211,8 +217,10 @@ Each engine sits behind an adapter: `detect() → run(target, config) → normal
 - [ ] OCI image on ghcr.io (podman/Docker), PyPI release, AUR package
 
 ### Phase 7: Hardening RedClaw itself
-- [ ] Scope guard, sandboxed probe execution, audit log
-- [ ] Vulnerable lab (`lab/compose.yaml`, rootless podman, bound to `127.0.0.1`) with old Ollama, Open WebUI, etc. for demos and regression tests
+- [x] Scope guard (loopback only unless a host is allow-listed)
+- [ ] Sandboxed probe execution, audit log
+- [x] Vulnerable lab started (`lab/compose.yaml`, bound to `127.0.0.1`): Ollama 0.1.33
+- [ ] Grow the lab: old Open WebUI, ComfyUI, Langflow, Ray for demos and regression tests
 - [ ] Multi-turn attack orchestration (PyRIT)
 
 ## Architecture
